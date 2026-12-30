@@ -1,0 +1,795 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>???</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #000;
+      overflow: hidden;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      font-family: "Consolas", "Courier New", monospace;
+      user-select: none;
+    }
+    canvas { display: block; }
+    .hint {
+      position: fixed;
+      bottom: 16px;
+      color: rgba(255,255,255,0.3);
+      font-size: 12px;
+      letter-spacing: 1px;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+  <div class="hint">Обнови страницу, чтобы запустить заново</div>
+
+  <script>
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+
+    let width, height;
+    let points = [];
+    let bubblesUp = [];
+    let birthdayPoints = [];
+    let startTime = performance.now();
+    let birthdayStart = 0;
+    let birthdayBuilt = false;
+
+    const APPEAR_DURATION = 2.8;
+    const DISSOLVE_START = 5.2;
+    const DISSOLVE_DURATION = 5.5;
+    const BIRTHDAY_START = 11.5;
+
+    const TEXT_STREAM = "ФУГУ РЫБА МОРЕ ВОЛНА ГЛУБИНА ПУЗЫРЬ КОЛЮЧКА ПЛАВНИК ХВОСТ ЧЕШУЯ ";
+    const BIRTHDAY_STREAM = "СДНЁМРОЖДЕНИЯСЧАСТЬЯТЕПЛАРАДОСТИУЛЫБОКЛЮБВИМЕЧТЫ";
+
+    function clamp(x, min, max) { return Math.max(min, Math.min(max, x)); }
+    function easeOutCubic(x) { return 1 - Math.pow(1 - x, 3); }
+    function easeInOutCubic(x) {
+      return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+    }
+    function easeOutQuart(x) { return 1 - Math.pow(1 - x, 4); }
+    function smoothstep(edge0, edge1, x) {
+      const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+      return t * t * (3 - 2 * t);
+    }
+    function mix(a, b, t) {
+      return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+    }
+    function mixCol(c1, c2, k) {
+      const t = clamp(k, 0, 1);
+      return [
+        Math.round(c1[0] + (c2[0] - c1[0]) * t),
+        Math.round(c1[1] + (c2[1] - c1[1]) * t),
+        Math.round(c1[2] + (c2[2] - c1[2]) * t)
+      ];
+    }
+
+    function openPoint(point, t) {
+      const { start, end, anchor, position } = point;
+      const raw = clamp((t - start) / (end - start), 0, 1);
+      const bloom = easeOutCubic(raw);
+      const pos = mix(anchor, position, bloom);
+      const alpha = clamp(raw * 1.2, 0, 1);
+      return { pos, alpha };
+    }
+
+    function organicShade(x, y) {
+      return (
+        Math.sin(x * 0.05 + y * 0.03) *
+        Math.cos(y * 0.045 - x * 0.025) +
+        Math.sin((x + y) * 0.06) * 0.45
+      );
+    }
+
+    // Палитра рыбы
+    const C_GOLD   = [255, 210, 80];
+    const C_CREAM  = [255, 242, 200];
+    const C_CYAN   = [150, 230, 255];
+    const C_PINK   = [255, 165, 210];
+
+    // Фиолетовая палитра надписи
+    const C_VIOLET_DARK  = [70, 10, 120];
+    const C_VIOLET       = [150, 40, 220];
+    const C_VIOLET_LIGHT = [200, 120, 255];
+    const C_VIOLET_LAV   = [235, 190, 255];
+
+    function shimmerColor(base, t, phase, normPos) {
+      const wave1 = Math.sin(t * 3.2 + phase + normPos * 4.0);
+      const wave2 = Math.cos(t * 2.1 - phase * 0.8 + normPos * 3.0);
+      const k = clamp(0.5 + wave1 * 0.3 + wave2 * 0.2, 0, 1);
+
+      let tint;
+      if (k < 0.33) {
+        tint = mixCol(C_GOLD, C_CREAM, k / 0.33);
+      } else if (k < 0.66) {
+        tint = mixCol(C_CREAM, C_CYAN, (k - 0.33) / 0.33);
+      } else {
+        tint = mixCol(C_CYAN, C_PINK, (k - 0.66) / 0.34);
+      }
+
+      const mixed = mixCol(base, tint, 0.45);
+      const bright = 0.92 + 0.12 * Math.sin(t * 4.5 + phase);
+
+      return `rgb(${clamp(Math.round(mixed[0] * bright), 0, 255)}, ${clamp(Math.round(mixed[1] * bright), 0, 255)}, ${clamp(Math.round(mixed[2] * bright), 0, 255)})`;
+    }
+
+    function violetShimmer(t, phase, normPos) {
+      const wave1 = Math.sin(t * 2.6 + phase + normPos * 4.5);
+      const wave2 = Math.cos(t * 1.8 - phase * 0.7 + normPos * 2.8);
+      const k = clamp(0.5 + wave1 * 0.35 + wave2 * 0.25, 0, 1);
+
+      let col;
+      if (k < 0.4) {
+        col = mixCol(C_VIOLET_DARK, C_VIOLET, k / 0.4);
+      } else if (k < 0.75) {
+        col = mixCol(C_VIOLET, C_VIOLET_LIGHT, (k - 0.4) / 0.35);
+      } else {
+        col = mixCol(C_VIOLET_LIGHT, C_VIOLET_LAV, (k - 0.75) / 0.25);
+      }
+
+      const bright = 0.85 + 0.25 * Math.sin(t * 3.6 + phase);
+
+      return `rgb(${clamp(Math.round(col[0] * bright), 0, 255)}, ${clamp(Math.round(col[1] * bright), 0, 255)}, ${clamp(Math.round(col[2] * bright), 0, 255)})`;
+    }
+
+    function buildFish() {
+      width = canvas.width = window.innerWidth;
+      height = canvas.height = window.innerHeight;
+      points = [];
+      bubblesUp = [];
+
+      const cx = width / 2;
+      const cy = height * 0.56;
+      const scale = Math.min(width, height) / 540;
+      const cell = Math.max(4.5, Math.round(5.4 * scale));
+
+      const off = document.createElement("canvas");
+      off.width = width;
+      off.height = height;
+      const octx = off.getContext("2d");
+
+      const bodyRx = 190 * scale;
+      const bodyRy = 165 * scale;
+
+      // ===== ТЕЛО =====
+      const bodyGrad = octx.createRadialGradient(
+        cx - bodyRx * 0.25, cy - bodyRy * 0.3, bodyRx * 0.08,
+        cx, cy, bodyRx * 1.15
+      );
+      bodyGrad.addColorStop(0, "rgb(255, 235, 110)");
+      bodyGrad.addColorStop(0.25, "rgb(255, 210, 60)");
+      bodyGrad.addColorStop(0.55, "rgb(245, 175, 35)");
+      bodyGrad.addColorStop(0.8, "rgb(210, 130, 20)");
+      bodyGrad.addColorStop(1, "rgb(140, 70, 8)");
+
+      octx.fillStyle = bodyGrad;
+      octx.beginPath();
+      octx.ellipse(cx, cy, bodyRx, bodyRy, 0, 0, Math.PI * 2);
+      octx.fill();
+
+      // ===== БРЮХО =====
+      const bellyGrad = octx.createRadialGradient(
+        cx, cy + bodyRy * 0.42, 5,
+        cx, cy + bodyRy * 0.42, bodyRx * 0.9
+      );
+      bellyGrad.addColorStop(0, "rgba(255, 252, 240, 1)");
+      bellyGrad.addColorStop(0.4, "rgba(255, 244, 210, 0.95)");
+      bellyGrad.addColorStop(0.75, "rgba(255, 228, 175, 0.6)");
+      bellyGrad.addColorStop(1, "rgba(255, 215, 150, 0)");
+
+      octx.fillStyle = bellyGrad;
+      octx.beginPath();
+      octx.ellipse(cx, cy + bodyRy * 0.24, bodyRx * 0.82, bodyRy * 0.74, 0, 0, Math.PI * 2);
+      octx.fill();
+
+      // Блики на брюхе
+      octx.fillStyle = "rgba(255, 255, 255, 0.35)";
+      for (let i = 0; i < 5; i++) {
+        const bx = cx - bodyRx * 0.35 + i * bodyRx * 0.18;
+        const by = cy + bodyRy * 0.35 + Math.sin(i * 1.3) * bodyRy * 0.08;
+        octx.beginPath();
+        octx.ellipse(bx, by, bodyRx * 0.12, bodyRy * 0.06, 0.2, 0, Math.PI * 2);
+        octx.fill();
+      }
+
+      // ===== ПЯТНА =====
+      octx.fillStyle = "rgb(75, 32, 8)";
+      for (let i = 0; i < 16; i++) {
+        const px = cx - bodyRx * 0.75 + i * bodyRx * 0.1;
+        const py = cy - bodyRy * 0.62 + Math.sin(i * 1.7) * 16 * scale;
+        const rw = (11 + (i % 3) * 5) * scale;
+        const rh = (6 + (i % 2) * 3) * scale;
+        octx.beginPath();
+        octx.ellipse(px, py, rw, rh, 0.35, 0, Math.PI * 2);
+        octx.fill();
+      }
+      octx.fillStyle = "rgba(90, 40, 10, 0.75)";
+      for (let i = 0; i < 40; i++) {
+        const px = cx + (Math.random() - 0.5) * bodyRx * 1.7;
+        const py = cy - bodyRy * 0.3 + (Math.random() - 0.5) * bodyRy * 0.9;
+        if (Math.hypot((px - cx) / bodyRx, (py - cy) / bodyRy) < 0.95) {
+          octx.beginPath();
+          octx.arc(px, py, (1.5 + Math.random() * 2.5) * scale, 0, Math.PI * 2);
+          octx.fill();
+        }
+      }
+
+      // ===== ЧЕШУЯ =====
+      octx.strokeStyle = "rgba(170, 95, 20, 0.42)";
+      octx.lineWidth = 2 * scale;
+      for (let i = 0; i < 22; i++) {
+        const ang = (i / 22) * Math.PI * 2;
+        const r1 = bodyRx * 0.32;
+        const r2 = bodyRx * 1.02;
+        octx.beginPath();
+        octx.moveTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1 * (bodyRy / bodyRx));
+        octx.lineTo(cx + Math.cos(ang) * r2, cy + Math.sin(ang) * r2 * (bodyRy / bodyRx));
+        octx.stroke();
+      }
+
+      octx.strokeStyle = "rgba(150, 80, 15, 0.32)";
+      for (let r = 0.3; r < 1; r += 0.1) {
+        octx.beginPath();
+        octx.ellipse(cx, cy, bodyRx * r, bodyRy * r, 0, 0, Math.PI * 2);
+        octx.stroke();
+      }
+
+      // ===== БОКОВАЯ ЛИНИЯ =====
+      octx.strokeStyle = "rgba(120, 60, 10, 0.5)";
+      octx.lineWidth = 3 * scale;
+      octx.beginPath();
+      octx.moveTo(cx - bodyRx * 0.9, cy + bodyRy * 0.05);
+      octx.quadraticCurveTo(cx, cy - bodyRy * 0.15, cx + bodyRx * 0.9, cy + bodyRy * 0.05);
+      octx.stroke();
+
+      // ===== ГЛАЗ =====
+      const eyeX = cx - bodyRx * 0.38;
+      const eyeY = cy - bodyRy * 0.18;
+
+      octx.fillStyle = "rgba(120, 60, 10, 0.35)";
+      octx.beginPath();
+      octx.arc(eyeX, eyeY, 38 * scale, 0, Math.PI * 2);
+      octx.fill();
+
+      const eyeGrad = octx.createRadialGradient(
+        eyeX - 8 * scale, eyeY - 8 * scale, 2,
+        eyeX, eyeY, 32 * scale
+      );
+      eyeGrad.addColorStop(0, "rgb(255, 255, 255)");
+      eyeGrad.addColorStop(0.7, "rgb(235, 240, 245)");
+      eyeGrad.addColorStop(1, "rgb(190, 200, 210)");
+
+      octx.fillStyle = eyeGrad;
+      octx.beginPath();
+      octx.arc(eyeX, eyeY, 32 * scale, 0, Math.PI * 2);
+      octx.fill();
+
+      const irisGrad = octx.createRadialGradient(
+        eyeX - 4 * scale, eyeY - 4 * scale, 2,
+        eyeX, eyeY, 20 * scale
+      );
+      irisGrad.addColorStop(0, "rgb(80, 140, 200)");
+      irisGrad.addColorStop(0.6, "rgb(30, 70, 130)");
+      irisGrad.addColorStop(1, "rgb(10, 25, 60)");
+
+      octx.fillStyle = irisGrad;
+      octx.beginPath();
+      octx.arc(eyeX, eyeY, 20 * scale, 0, Math.PI * 2);
+      octx.fill();
+
+      octx.fillStyle = "rgb(8, 8, 14)";
+      octx.beginPath();
+      octx.arc(eyeX, eyeY, 11 * scale, 0, Math.PI * 2);
+      octx.fill();
+
+      octx.fillStyle = "rgba(255, 255, 255, 0.95)";
+      octx.beginPath();
+      octx.arc(eyeX - 7 * scale, eyeY - 8 * scale, 6 * scale, 0, Math.PI * 2);
+      octx.fill();
+
+      octx.fillStyle = "rgba(255, 255, 255, 0.7)";
+      octx.beginPath();
+      octx.arc(eyeX + 5 * scale, eyeY + 5 * scale, 3 * scale, 0, Math.PI * 2);
+      octx.fill();
+
+      octx.strokeStyle = "rgb(90, 45, 10)";
+      octx.lineWidth = 3 * scale;
+      octx.lineCap = "round";
+      for (let i = 0; i < 5; i++) {
+        const a = -Math.PI * 0.9 + i * 0.35;
+        octx.beginPath();
+        octx.moveTo(eyeX + Math.cos(a) * 30 * scale, eyeY + Math.sin(a) * 30 * scale);
+        octx.lineTo(eyeX + Math.cos(a) * 40 * scale, eyeY + Math.sin(a) * 40 * scale);
+        octx.stroke();
+      }
+
+      // ===== РОТ =====
+      const mouthX = cx + bodyRx * 0.55;
+      const mouthY = cy + bodyRy * 0.08;
+      octx.fillStyle = "rgb(120, 30, 30)";
+      octx.beginPath();
+      octx.ellipse(mouthX, mouthY, 28 * scale, 14 * scale, 0.2, 0, Math.PI * 2);
+      octx.fill();
+
+      octx.fillStyle = "rgb(255, 250, 235)";
+      for (let i = 0; i < 5; i++) {
+        const tx = mouthX - 18 * scale + i * 9 * scale;
+        const ty = mouthY - 7 * scale;
+        octx.beginPath();
+        octx.moveTo(tx, ty);
+        octx.lineTo(tx + 4 * scale, ty - 7 * scale);
+        octx.lineTo(tx + 8 * scale, ty);
+        octx.closePath();
+        octx.fill();
+      }
+
+      octx.strokeStyle = "rgb(180, 100, 40)";
+      octx.lineWidth = 2.5 * scale;
+      octx.beginPath();
+      octx.ellipse(mouthX, mouthY, 28 * scale, 14 * scale, 0.2, 0, Math.PI * 2);
+      octx.stroke();
+
+      // ===== ПЛАВНИКИ =====
+      octx.fillStyle = "rgb(240, 160, 40)";
+
+      octx.beginPath();
+      octx.moveTo(cx - bodyRx * 0.1, cy - bodyRy * 0.95);
+      octx.quadraticCurveTo(cx + bodyRx * 0.05, cy - bodyRy * 1.6, cx + bodyRx * 0.2, cy - bodyRy * 1.45);
+      octx.lineTo(cx + bodyRx * 0.35, cy - bodyRy * 0.9);
+      octx.closePath();
+      octx.fill();
+
+      octx.beginPath();
+      octx.moveTo(cx - bodyRx * 0.2, cy + bodyRy * 0.9);
+      octx.quadraticCurveTo(cx - bodyRx * 0.05, cy + bodyRy * 1.55, cx + bodyRx * 0.15, cy + bodyRy * 1.4);
+      octx.lineTo(cx + bodyRx * 0.2, cy + bodyRy * 0.9);
+      octx.closePath();
+      octx.fill();
+
+      octx.beginPath();
+      octx.moveTo(cx - bodyRx * 0.65, cy + bodyRy * 0.1);
+      octx.quadraticCurveTo(cx - bodyRx * 1.1, cy + bodyRy * 0.25, cx - bodyRx * 1.15, cy + bodyRy * 0.35);
+      octx.quadraticCurveTo(cx - bodyRx * 0.9, cy + bodyRy * 0.45, cx - bodyRx * 0.65, cy + bodyRy * 0.4);
+      octx.closePath();
+      octx.fill();
+
+      octx.beginPath();
+      octx.moveTo(cx + bodyRx * 0.15, cy + bodyRy * 0.75);
+      octx.quadraticCurveTo(cx + bodyRx * 0.3, cy + bodyRy * 1.15, cx + bodyRx * 0.35, cy + bodyRy * 1.08);
+      octx.lineTo(cx + bodyRx * 0.45, cy + bodyRy * 0.7);
+      octx.closePath();
+      octx.fill();
+
+      octx.beginPath();
+      octx.moveTo(cx - bodyRx * 0.35, cy - bodyRy * 0.8);
+      octx.lineTo(cx - bodyRx * 0.25, cy - bodyRy * 1.15);
+      octx.lineTo(cx - bodyRx * 0.12, cy - bodyRy * 0.82);
+      octx.closePath();
+      octx.fill();
+
+      octx.strokeStyle = "rgba(180, 100, 20, 0.6)";
+      octx.lineWidth = 1.5 * scale;
+      for (let i = 0; i < 4; i++) {
+        const a = -0.3 + i * 0.18;
+        octx.beginPath();
+        octx.moveTo(cx - bodyRx * 0.1, cy - bodyRy * 0.95);
+        octx.lineTo(cx + bodyRx * (0.05 + Math.cos(a) * 0.1), cy - bodyRy * (1.35 + Math.sin(a) * 0.2));
+        octx.stroke();
+      }
+
+      // ===== ХВОСТ =====
+      const tailGrad = octx.createLinearGradient(
+        cx + bodyRx * 0.85, cy,
+        cx + bodyRx * 1.6, cy
+      );
+      tailGrad.addColorStop(0, "rgb(255, 220, 80)");
+      tailGrad.addColorStop(0.5, "rgb(255, 190, 50)");
+      tailGrad.addColorStop(1, "rgb(230, 140, 30)");
+
+      octx.fillStyle = tailGrad;
+      octx.beginPath();
+      octx.moveTo(cx + bodyRx * 0.85, cy);
+      octx.quadraticCurveTo(cx + bodyRx * 1.4, cy - bodyRy * 0.5, cx + bodyRx * 1.65, cy - bodyRy * 0.28);
+      octx.quadraticCurveTo(cx + bodyRx * 1.32, cy - bodyRy * 0.05, cx + bodyRx * 1.35, cy);
+      octx.quadraticCurveTo(cx + bodyRx * 1.32, cy + bodyRy * 0.05, cx + bodyRx * 1.65, cy + bodyRy * 0.28);
+      octx.quadraticCurveTo(cx + bodyRx * 1.4, cy + bodyRy * 0.5, cx + bodyRx * 0.85, cy);
+      octx.fill();
+
+      octx.strokeStyle = "rgba(180, 100, 20, 0.55)";
+      octx.lineWidth = 1.8 * scale;
+      for (let i = 0; i < 5; i++) {
+        const t = i / 4;
+        const ang = -0.45 + t * 0.9;
+        octx.beginPath();
+        octx.moveTo(cx + bodyRx * 0.85, cy);
+        octx.lineTo(cx + bodyRx * (1.5 + Math.cos(ang) * 0.1), cy + Math.sin(ang) * bodyRy * 0.35);
+        octx.stroke();
+      }
+
+      // ===== ШИПЫ =====
+      const spikes = 64;
+      for (let i = 0; i < spikes; i++) {
+        const ang = (i / spikes) * Math.PI * 2;
+        const sx = cx + Math.cos(ang) * bodyRx * 1.02;
+        const sy = cy + Math.sin(ang) * bodyRy * 1.02;
+        const len = 0.2 + (i % 2) * 0.08 + Math.random() * 0.04;
+        const ex = cx + Math.cos(ang) * bodyRx * (1.0 + len);
+        const ey = cy + Math.sin(ang) * bodyRy * (1.0 + len);
+
+        const spikeGrad = octx.createLinearGradient(sx, sy, ex, ey);
+        spikeGrad.addColorStop(0, "rgb(180, 100, 20)");
+        spikeGrad.addColorStop(0.5, "rgb(220, 140, 40)");
+        spikeGrad.addColorStop(1, "rgb(255, 210, 90)");
+
+        octx.strokeStyle = spikeGrad;
+        octx.lineWidth = 4 * scale;
+        octx.lineCap = "round";
+        octx.beginPath();
+        octx.moveTo(sx, sy);
+        octx.lineTo(ex, ey);
+        octx.stroke();
+
+        octx.fillStyle = "rgba(255, 240, 180, 0.8)";
+        octx.beginPath();
+        octx.arc(ex, ey, 1.8 * scale, 0, Math.PI * 2);
+        octx.fill();
+      }
+
+      // ===== БЛИКИ НА ТЕЛЕ =====
+      octx.fillStyle = "rgba(255, 255, 255, 0.25)";
+      octx.beginPath();
+      octx.ellipse(cx - bodyRx * 0.45, cy - bodyRy * 0.55, bodyRx * 0.28, bodyRy * 0.14, -0.4, 0, Math.PI * 2);
+      octx.fill();
+
+      octx.fillStyle = "rgba(255, 255, 255, 0.15)";
+      octx.beginPath();
+      octx.ellipse(cx - bodyRx * 0.15, cy - bodyRy * 0.7, bodyRx * 0.15, bodyRy * 0.08, -0.3, 0, Math.PI * 2);
+      octx.fill();
+
+      const imgData = octx.getImageData(0, 0, width, height).data;
+
+      for (let y = 0; y < height; y += cell) {
+        for (let x = 0; x < width; x += cell * 0.78) {
+          const ix = Math.floor(x);
+          const iy = Math.floor(y);
+          const idx = (iy * width + ix) * 4;
+          const alpha = imgData[idx + 3];
+
+          if (alpha > 80) {
+            const shade = organicShade(x - cx, y - cy);
+            if (shade < -0.55) continue;
+
+            const r = imgData[idx];
+            const g = imgData[idx + 1];
+            const b = imgData[idx + 2];
+
+            const dist = Math.hypot(x - cx, y - cy) / (bodyRx * 1.1);
+            const start = clamp(dist * 0.55 + Math.random() * 0.35, 0, APPEAR_DURATION - 1.4);
+            const duration = 1.4 + Math.random() * 0.5;
+            const end = start + duration;
+
+            const isDrifter = Math.random() < 0.25;
+            const drift = isDrifter ? (14 + Math.random() * 26) * scale : 0;
+            const angDrift = Math.random() * Math.PI * 2;
+            const dissX = x + Math.cos(angDrift) * drift;
+            const dissY = y + Math.sin(angDrift) * drift;
+
+            points.push({
+              streamIndex: Math.floor(Math.random() * TEXT_STREAM.length),
+              baseColor: [r, g, b],
+              normPos: clamp(dist, 0, 1.2),
+              position: { x, y },
+              anchor: {
+                x: cx + (Math.random() - 0.5) * 200 * scale,
+                y: cy + (Math.random() - 0.5) * 160 * scale
+              },
+              dissolveTarget: { x: dissX, y: dissY },
+              start,
+              end,
+              dissStart: DISSOLVE_START + Math.random() * 1.6,
+              dissEnd: DISSOLVE_START + DISSOLVE_DURATION * (0.65 + Math.random() * 0.35),
+              phase: Math.random() * Math.PI * 2,
+              isSparkle: false,
+              swapInterval: 0.08 + Math.random() * 0.14,
+              swapTimer: Math.random() * 0.14
+            });
+          }
+        }
+      }
+
+      // Пузырьки
+      const bubblesCount = 85;
+      for (let i = 0; i < bubblesCount; i++) {
+        const bx = cx + (Math.random() - 0.5) * width * 0.95;
+        const by = height + Math.random() * height * 0.8;
+
+        const r = Math.random();
+        let size, char, speed;
+        if (r < 0.45) {
+          size = 0.35 + Math.random() * 0.35;
+          char = Math.random() < 0.5 ? "·" : "°";
+          speed = 70 + Math.random() * 90;
+        } else if (r < 0.8) {
+          size = 0.7 + Math.random() * 0.6;
+          char = Math.random() < 0.5 ? "о" : "o";
+          speed = 50 + Math.random() * 80;
+        } else {
+          size = 1.4 + Math.random() * 1.0;
+          char = Math.random() < 0.6 ? "O" : "0";
+          speed = 35 + Math.random() * 55;
+        }
+
+        bubblesUp.push({
+          x: bx,
+          y: by,
+          speed,
+          swayAmp: 8 + Math.random() * 22,
+          swayFreq: 0.9 + Math.random() * 1.6,
+          phase: Math.random() * Math.PI * 2,
+          char,
+          size,
+          color: Math.random() < 0.65
+            ? "rgb(140, 220, 255)"
+            : (Math.random() < 0.5 ? "rgb(200, 240, 255)" : "rgb(255, 250, 220)"),
+          alpha: 0.45 + Math.random() * 0.55
+        });
+      }
+
+      startTime = performance.now();
+      birthdayBuilt = false;
+      birthdayPoints = [];
+      birthdayStart = 0;
+    }
+
+    // ===== ФИОЛЕТОВАЯ НАДПИСЬ В ЦЕНТРЕ =====
+    function buildBirthday() {
+      birthdayPoints = [];
+
+      const off = document.createElement("canvas");
+      off.width = width;
+      off.height = height;
+      const octx = off.getContext("2d");
+
+      const lines = ["С ДНЁМ", "РОЖДЕНИЯ!"];
+
+      const baseFont = Math.floor(Math.min(width / 7.5, height / 6.5));
+      octx.textAlign = "center";
+      octx.textBaseline = "middle";
+      octx.fillStyle = "#ffffff";
+
+      const lineH = baseFont * 1.05;
+      const startY = height / 2 - ((lines.length - 1) * lineH) / 2;
+
+      for (let i = 0; i < lines.length; i++) {
+        let fs = baseFont;
+        octx.font = `bold ${fs}px "Consolas", "Courier New", monospace`;
+        let w = octx.measureText(lines[i]).width;
+        if (w > width * 0.9) {
+          fs = Math.floor(fs * (width * 0.9) / w);
+        }
+        octx.font = `bold ${fs}px "Consolas", "Courier New", monospace`;
+        octx.fillText(lines[i], width / 2, startY + i * lineH);
+      }
+
+      const imgData = octx.getImageData(0, 0, width, height).data;
+      const cell = Math.max(5, Math.round(Math.min(width, height) / 140));
+      const cx = width / 2;
+      const cy = height / 2;
+      const maxDist = Math.hypot(width / 2, height / 2);
+
+      for (let y = 0; y < height; y += cell) {
+        for (let x = 0; x < width; x += cell * 0.72) {
+          const ix = Math.floor(x);
+          const iy = Math.floor(y);
+          if (ix < 0 || ix >= width || iy < 0 || iy >= height) continue;
+
+          const idx = (iy * width + ix) * 4;
+          const alpha = imgData[idx + 3];
+
+          if (alpha > 60) {
+            const dist = Math.hypot(x - cx, y - cy) / maxDist;
+
+            const start = clamp(dist * 1.6 + Math.random() * 0.4, 0, 2.6);
+            const end = start + 1.6 + Math.random() * 0.6;
+
+            birthdayPoints.push({
+              streamIndex: Math.floor(Math.random() * BIRTHDAY_STREAM.length),
+              position: { x, y },
+              anchor: {
+                x: cx + (Math.random() - 0.5) * width * 0.7,
+                y: cy + (Math.random() - 0.5) * height * 0.5
+              },
+              normPos: clamp(dist, 0, 1.2),
+              start,
+              end,
+              phase: Math.random() * Math.PI * 2,
+              swapInterval: 0.08 + Math.random() * 0.14,
+              swapTimer: Math.random() * 0.14
+            });
+          }
+        }
+      }
+    }
+
+    function renderBirthday(now) {
+      if (birthdayStart === 0) birthdayStart = now;
+      const t = (now - birthdayStart) / 1000;
+
+      const fontSize = Math.max(8, Math.round(Math.min(width, height) / 110));
+      ctx.font = `bold ${fontSize}px "Consolas", "Courier New", monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+
+      for (let i = 0; i < birthdayPoints.length; i++) {
+        const p = birthdayPoints[i];
+
+        const raw = clamp((t - p.start) / (p.end - p.start), 0, 1);
+        if (raw <= 0) continue;
+
+        const bloom = easeInOutCubic(raw);
+        const alpha = smoothstep(0, 1, raw);
+
+        const x = mix(p.anchor, p.position, bloom).x;
+        const y = mix(p.anchor, p.position, bloom).y;
+
+        p.swapTimer -= 1 / 60;
+        if (p.swapTimer <= 0) {
+          p.swapTimer = p.swapInterval;
+          p.streamIndex = (p.streamIndex + 1) % BIRTHDAY_STREAM.length;
+        }
+        const ch = BIRTHDAY_STREAM.charAt(p.streamIndex);
+
+        const swayX = Math.sin(t * 1.4 + p.phase) * 1.2;
+        const swayY = Math.cos(t * 1.2 + p.phase) * 1.0;
+
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = violetShimmer(t, p.phase, p.normPos);
+        ctx.fillText(ch, x + swayX, y + swayY);
+      }
+
+      ctx.globalAlpha = 1;
+    }
+
+    let lastFrame = 0;
+
+    function render(now) {
+      requestAnimationFrame(render);
+      if (now - lastFrame < 1000 / 60) return;
+      const dt = Math.min(0.05, (now - lastFrame) / 1000);
+      lastFrame = now;
+
+      const t = (now - startTime) / 1000;
+
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, width, height);
+
+      const cx = width / 2;
+      const cy = height * 0.56;
+      const fontSize = Math.max(6, Math.round(Math.min(width, height) / 88));
+
+      // ===== ПУЗЫРЬКИ (всегда) =====
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (let i = 0; i < bubblesUp.length; i++) {
+        const b = bubblesUp[i];
+
+        b.y -= b.speed * dt;
+        const sway = Math.sin(t * b.swayFreq + b.phase) * b.swayAmp;
+
+        let a = b.alpha;
+        if (b.y < height * 0.18) {
+          a *= clamp(b.y / (height * 0.18), 0, 1);
+        }
+        a *= 0.7 + 0.3 * Math.sin(t * 4 + b.phase * 2);
+
+        if (b.y < -50) {
+          b.y = height + 40 + Math.random() * 150;
+          b.x = cx + (Math.random() - 0.5) * width * 0.95;
+        }
+
+        if (a <= 0.01) continue;
+
+        ctx.globalAlpha = a;
+        ctx.fillStyle = b.color;
+        ctx.font = `bold ${Math.round(fontSize * b.size)}px "Consolas", "Courier New", monospace`;
+        ctx.fillText(b.char, b.x + sway, b.y);
+      }
+      ctx.globalAlpha = 1;
+
+      // ===== ФАЗА 1: РЫБА =====
+      if (t < BIRTHDAY_START) {
+        ctx.font = `bold ${fontSize}px "Consolas", "Courier New", monospace`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        const bob = Math.sin(t * 1.2) * 12;
+        const tilt = Math.sin(t * 0.8) * 0.05;
+
+        for (let i = 0; i < points.length; i++) {
+          const p = points[i];
+          const { pos, alpha } = openPoint(p, t);
+          if (alpha <= 0.01) continue;
+
+          p.swapTimer -= dt;
+          if (p.swapTimer <= 0) {
+            p.swapTimer = p.swapInterval;
+            p.streamIndex = (p.streamIndex + 1) % TEXT_STREAM.length;
+          }
+          const ch = TEXT_STREAM.charAt(p.streamIndex);
+
+          let finalX = pos.x;
+          let finalY = pos.y;
+          let finalAlpha = alpha;
+
+          const dx0 = pos.x - cx;
+          const dy0 = pos.y - cy;
+          const distNorm = Math.hypot(dx0, dy0) / (Math.min(width, height) * 0.35);
+
+          const breath = Math.sin(t * 2.2 + p.phase) * 2.4;
+          finalX += (dx0 / (Math.hypot(dx0, dy0) + 1)) * breath * (0.4 + distNorm * 1.2);
+          finalY += (dy0 / (Math.hypot(dx0, dy0) + 1)) * breath * (0.4 + distNorm * 1.2);
+
+          finalX += Math.sin(t * 1.7 + p.phase * 1.3) * 1.1;
+          finalY += Math.cos(t * 1.5 + p.phase * 0.9) * 1.0;
+
+          if (t > p.dissStart) {
+            const rawD = clamp((t - p.dissStart) / (p.dissEnd - p.dissStart), 0, 1);
+            const eD = easeInOutCubic(rawD);
+
+            finalX = pos.x + (p.dissolveTarget.x - pos.x) * eD + (finalX - pos.x) * (1 - eD * 0.4);
+            finalY = pos.y + (p.dissolveTarget.y - pos.y) * eD + (finalY - pos.y) * (1 - eD * 0.4);
+
+            const fade = 1 - smoothstep(0, 1, rawD);
+            finalAlpha = alpha * fade;
+
+            if (finalAlpha <= 0.005) continue;
+          }
+
+          let dx = finalX - cx;
+          let dy = finalY - cy;
+          let rx = dx * Math.cos(tilt) - dy * Math.sin(tilt);
+          let ry = dx * Math.sin(tilt) + dy * Math.cos(tilt);
+
+          const swayX = Math.sin(t * 1.5 + p.phase) * 1.1;
+          const swayY = Math.cos(t * 1.3 + p.phase) * 0.7;
+
+          ctx.globalAlpha = finalAlpha;
+          ctx.fillStyle = shimmerColor(p.baseColor, t, p.phase, p.normPos);
+          ctx.fillText(
+            ch,
+            cx + rx + swayX,
+            cy + ry + bob + swayY
+          );
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      // ===== ФАЗА 2: ФИОЛЕТОВАЯ НАДПИСЬ В ЦЕНТРЕ =====
+      if (t >= BIRTHDAY_START) {
+        if (!birthdayBuilt) {
+          buildBirthday();
+          birthdayStart = now;
+          birthdayBuilt = true;
+        }
+        renderBirthday(now);
+      }
+    }
+
+    window.addEventListener("resize", () => {
+      buildFish();
+    });
+
+    buildFish();
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>
